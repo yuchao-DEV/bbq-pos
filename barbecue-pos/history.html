@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0d0d0d">
+  <title>历史订单 - XX烧烤</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <!-- ====== 顶部状态栏 ====== -->
+  <header class="header">
+    <div class="header-brand">
+      <div class="header-logo">火</div>
+      <span class="header-title">XX烧烤</span>
+    </div>
+    <div class="header-actions">
+      <a href="index.html" class="btn-history">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        返回点单
+      </a>
+    </div>
+  </header>
+
+  <!-- ====== 历史订单 ====== -->
+  <div class="history-page">
+    <h1 class="history-title">历史订单</h1>
+
+    <!-- 日期筛选 -->
+    <div class="date-filter">
+      <button class="date-filter-btn active" data-filter="today">今天</button>
+      <button class="date-filter-btn" data-filter="all">全部</button>
+      <input type="date" class="date-input" id="date-picker">
+      <button class="btn-export" id="btn-export">导出今日记录</button>
+    </div>
+
+    <!-- 订单列表 -->
+    <div class="order-list" id="order-list">
+      <!-- 动态渲染 -->
+    </div>
+  </div>
+
+  <!-- ====== 结账面板 ====== -->
+  <div class="checkout-overlay" id="checkout-overlay"></div>
+  <div class="checkout-panel" id="checkout-panel">
+    <div class="modal-header">
+      <span class="modal-title">结账</span>
+      <button class="btn-modal-close" id="btn-close-checkout">×</button>
+    </div>
+
+    <div class="checkout-info">
+      <div class="checkout-info-row">
+        <span>订单号</span>
+        <span id="checkout-order-id">#---</span>
+      </div>
+      <div class="checkout-info-row">
+        <span>桌号</span>
+        <span id="checkout-table">-</span>
+      </div>
+      <div class="checkout-info-row">
+        <span>下单时间</span>
+        <span id="checkout-time">-</span>
+      </div>
+      <div class="checkout-total" id="checkout-total">¥0</div>
+    </div>
+
+    <div class="checkout-items" id="checkout-items">
+      <!-- 动态渲染 -->
+    </div>
+
+    <div class="modal-label">支付方式</div>
+    <div class="payment-methods">
+      <button class="pay-method-btn" data-method="现金">现金</button>
+      <button class="pay-method-btn" data-method="微信">微信</button>
+      <button class="pay-method-btn" data-method="支付宝">支付宝</button>
+      <button class="pay-method-btn" data-method="挂账">挂账</button>
+      <button class="pay-method-btn" data-method="免单">免单</button>
+    </div>
+
+    <button class="btn-confirm-payment" id="btn-confirm-payment">确认结账</button>
+  </div>
+
+  <!-- ====== Toast 通知 ====== -->
+  <div class="toast" id="toast">
+    <span id="toast-msg"></span>
+    <button class="toast-close" id="toast-close">×</button>
+  </div>
+
+  <!-- ====== JS ====== -->
+  <script src="js/menu.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/export.js"></script>
+  <script>
+    /**
+     * 历史订单页面逻辑
+     */
+    const HistoryPage = {
+      currentFilter: 'today',
+      currentOrderId: null,
+      _selectedPayment: '',
+
+      init() {
+        this._bindEvents();
+        this._renderOrders();
+      },
+
+      _bindEvents() {
+        // 筛选按钮
+        document.querySelectorAll('.date-filter-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.querySelectorAll('.date-filter-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            this.currentFilter = btn.dataset.filter;
+            this._renderOrders();
+          });
+        });
+
+        // 日期选择器
+        document.getElementById('date-picker').addEventListener('change', (e) => {
+          document.querySelectorAll('.date-filter-btn').forEach(b => b.classList.remove('active'));
+          this.currentFilter = e.target.value;
+          this._renderOrders();
+        });
+
+        // 导出按钮
+        document.getElementById('btn-export').addEventListener('click', () => this._export());
+
+        // 结账面板
+        document.getElementById('btn-close-checkout').addEventListener('click', () => this._closeCheckout());
+        document.getElementById('btn-confirm-payment').addEventListener('click', () => this._confirmPayment());
+        document.getElementById('checkout-overlay').addEventListener('click', (e) => {
+          if (e.target === e.currentTarget) this._closeCheckout();
+        });
+
+        // 支付方式
+        document.querySelectorAll('.pay-method-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.querySelectorAll('.pay-method-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            this._selectedPayment = btn.dataset.method;
+          });
+        });
+
+        // Toast
+        document.getElementById('toast-close').addEventListener('click', () => this._hideToast());
+      },
+
+      _getFilteredOrders() {
+        const allOrders = Storage.getOrders();
+
+        if (this.currentFilter === 'all') {
+          return allOrders;
+        }
+
+        if (this.currentFilter === 'today') {
+          const today = new Date().toISOString().slice(0, 10);
+          return allOrders.filter(o => o.orderTime && o.orderTime.startsWith(today));
+        }
+
+        // 自定义日期
+        return allOrders.filter(o => o.orderTime && o.orderTime.startsWith(this.currentFilter));
+      },
+
+      _renderOrders() {
+        const orders = this._getFilteredOrders();
+        const container = document.getElementById('order-list');
+
+        if (orders.length === 0) {
+          container.innerHTML = '<div class="empty-state">暂无订单记录<br>返回点单页面开始接单吧</div>';
+          return;
+        }
+
+        container.innerHTML = orders.map((o, idx) => {
+          const itemCount = o.items.reduce((s, i) => s + i.quantity, 0);
+          const time = this._formatTime(o.orderTime);
+          const statusClass = o.status === 'unpaid' ? 'unpaid' : 'paid';
+          const statusText = o.status === 'unpaid' ? '未结账' : '已结账';
+          const paymentInfo = o.status === 'paid'
+            ? `<div class="order-card-payment">${o.paymentMethod} ${this._formatTime(o.paidTime)}</div>`
+            : '';
+
+          return `
+            <div class="order-card ${statusClass}" data-id="${o.id}" style="animation-delay:${idx * 0.03}s">
+              <div class="order-card-header">
+                <span class="order-id">#${o.id.slice(-6)}</span>
+                <span class="order-status ${statusClass}">${statusText}</span>
+              </div>
+              <div class="order-card-body">
+                <div class="order-summary">
+                  <div>${o.table} · ${itemCount}件</div>
+                  <div>${time}</div>
+                  ${o.items.slice(0, 3).map(i => `${i.name}×${i.quantity}`).join('、')}${o.items.length > 3 ? '...' : ''}
+                </div>
+                <div>
+                  <div class="order-card-total">¥${o.total}</div>
+                  ${paymentInfo}
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        // 绑定点击事件
+        container.querySelectorAll('.order-card').forEach(card => {
+          card.addEventListener('click', () => {
+            const orderId = card.dataset.id;
+            const order = Storage.getOrder(orderId);
+            if (order && order.status === 'unpaid') {
+              this._openCheckout(orderId);
+            }
+          });
+        });
+      },
+
+      _openCheckout(orderId) {
+        const order = Storage.getOrder(orderId);
+        if (!order) return;
+
+        this.currentOrderId = orderId;
+
+        document.getElementById('checkout-order-id').textContent = '#' + order.id.slice(-6);
+        document.getElementById('checkout-table').textContent = order.table;
+        document.getElementById('checkout-time').textContent = this._formatTime(order.orderTime);
+        document.getElementById('checkout-total').textContent = '¥' + order.total.toFixed(2);
+
+        const itemsEl = document.getElementById('checkout-items');
+        itemsEl.innerHTML = order.items.map(i => `
+          <div class="checkout-item">
+            <span>${i.name}${i.spice ? `(${i.spice})` : ''} ×${i.quantity}</span>
+            <span>¥${i.subtotal}</span>
+          </div>
+        `).join('');
+
+        document.querySelectorAll('.pay-method-btn').forEach(b => b.classList.remove('active'));
+        this._selectedPayment = '';
+
+        document.getElementById('checkout-panel').classList.add('show');
+        document.getElementById('checkout-overlay').classList.add('show');
+      },
+
+      _closeCheckout() {
+        document.getElementById('checkout-panel').classList.remove('show');
+        document.getElementById('checkout-overlay').classList.remove('show');
+        this.currentOrderId = null;
+      },
+
+      _confirmPayment() {
+        if (!this._selectedPayment) {
+          this._showToast('请选择支付方式');
+          return;
+        }
+        if (!this.currentOrderId) return;
+
+        Storage.updateOrder(this.currentOrderId, {
+          status: 'paid',
+          paymentMethod: this._selectedPayment,
+          paidTime: new Date().toISOString()
+        });
+
+        this._closeCheckout();
+        this._renderOrders();
+        this._showToast('结账成功');
+      },
+
+      _export() {
+        const orders = Storage.getOrders();
+        const result = ExportUtil.exportToday(orders);
+        if (result.success) {
+          this._showToast(`已导出 ${result.count} 条记录`);
+        } else {
+          this._showToast(result.message);
+        }
+      },
+
+      _showToast(msg) {
+        const toast = document.getElementById('toast');
+        document.getElementById('toast-msg').textContent = msg;
+        toast.classList.add('show');
+        clearTimeout(this._toastTimer);
+        this._toastTimer = setTimeout(() => this._hideToast(), 2500);
+      },
+
+      _hideToast() {
+        document.getElementById('toast').classList.remove('show');
+      },
+
+      _formatTime(isoStr) {
+        if (!isoStr) return '';
+        const d = new Date(isoStr);
+        const pad = n => String(n).padStart(2, '0');
+        return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+    };
+
+    document.addEventListener('DOMContentLoaded', () => HistoryPage.init());
+  </script>
+</body>
+</html>
